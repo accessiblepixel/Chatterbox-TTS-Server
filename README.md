@@ -6,6 +6,9 @@ I'm grateful for https://github.com/devnen/Chatterbox-TTS-Server/pull/160 and ht
 
 I haven't updated every architecture possible, and I haven't tested it on anything other than my NVidia GTX10XX series cards. If the upstream wants to use what I've done, feel free. I'm just making it work for me.
 
+**My future intention:**
+I'm also attempting, to make loading the model weights in fp16 work, but currently arguing with Mat1 and Mat2 tensor shape mismatch - and for GTX series cards, I can't use autocast, because tensor tries to be smart, and it actually makes the whole thing slower, so... I need to figure out how best to do it, without having to add a bunch of conditional ``.half()`` everywhere. The original code has an adaption for bf16 for newer cards that I'm trying to follow... But... We'll see. It'd be nice to have turbo running with plenty of headroom on older cards, but nano is perfectly fine now.
+
 **Also:**
 [AI Disclaimer: I used a local AI to help get my head around the codebase]
 
