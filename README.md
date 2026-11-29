@@ -1,4 +1,4 @@
-I have forked the original Chatterbox-TTS-Server to add nano model support, and a couple of waiting patches (so far) on the repo, like the LRU cache, because switching voices a bunch would cause OOM errors on my 1060 6GB, and patched the upstream chatterbox python myself to remove the watermarker, it kept causing problems.
+I have forked the original Chatterbox-TTS-Server to add nano model support, and a couple of waiting patches (so far) on the repo, like the LRU cache, because switching voices a bunch would cause OOM errors on my 1060 6GB, and patched the upstream [chatterbox python](https://github.com/accessiblepixel/chatterbox/tree/patched) myself (in the patched branch) to fix a type error and to remove the watermarker, it kept causing problems.
 
 It (I think) also makes it possible to run Chatterbox-TTS-Server on 4GB VRAM class cards with nano and a suitable cache restriction with ``CONDS_CACHE_MAX=2`` in the environment.
 
