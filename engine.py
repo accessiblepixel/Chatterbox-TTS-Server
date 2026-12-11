@@ -602,6 +602,9 @@ def synthesize(
                     exaggeration=exaggeration,
                     cfg_weight=cfg_weight,
                 )
+        # Release VRAM after generation.
+        torch.cuda.empty_cache()
+
 
         # Store conds in cache after first compute for this voice.
         if conds_key is not None and effective_prompt is not None:
