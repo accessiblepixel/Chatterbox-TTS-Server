@@ -1,13 +1,17 @@
 I have forked the original Chatterbox-TTS-Server to add nano model support, and a couple of waiting patches (so far) on the repo, like the LRU cache, because switching voices a bunch would cause OOM errors on my 1060 6GB, and patched the upstream [chatterbox python](https://github.com/accessiblepixel/chatterbox/tree/patched) myself (in the patched branch) to fix a type error and to remove the watermarker, it kept causing problems.
 
-It (I think) also makes it possible to run Chatterbox-TTS-Server on 4GB VRAM class cards with nano and a suitable cache restriction with ``CONDS_CACHE_MAX=2`` in the environment.
+It (I think) also makes it possible to run Chatterbox-TTS-Server on 4GB VRAM class cards with nano and a suitable cache restriction with ``CONDS_CACHE_MAX=1`` in the environment.
 
 I'm grateful for https://github.com/devnen/Chatterbox-TTS-Server/pull/160 and https://github.com/devnen/Chatterbox-TTS-Server/issues/162 for helping me bumble my way through this.
 
 I haven't updated every architecture possible, and I haven't tested it on anything other than my NVidia GTX10XX series cards. If the upstream wants to use what I've done, feel free. I'm just making it work for me.
 
 **My future intention:**
-I'm also attempting, to make loading the model weights in fp16 work, but currently arguing with Mat1 and Mat2 tensor shape mismatch - and for GTX series cards, I can't use autocast, because tensor tries to be smart, and it actually makes the whole thing slower, so... I need to figure out how best to do it, without having to add a bunch of conditional ``.half()`` everywhere. The original code has an adaption for bf16 for newer cards that I'm trying to follow... But... We'll see. It'd be nice to have turbo running with plenty of headroom on older cards, but nano is perfectly fine now.
+~~I'm also attempting, to make loading the model weights in fp16 work, but currently arguing with Mat1 and Mat2 tensor shape mismatch - and for GTX series cards, I can't use autocast, because tensor tries to be smart, and it actually makes the whole thing slower, so... I need to figure out how best to do it, without having to add a bunch of conditional ``.half()`` everywhere. The original code has an adaption for bf16 for newer cards that I'm trying to follow... But... We'll see. It'd be nice to have turbo running with plenty of headroom on older cards, but nano is perfectly fine now.~~
+
+That idea was a dead end, FP16 sucks on these cards ~1/64th the speed, so it's dead on arrival.
+
+However using the Nano model, setting ``PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`` in the environment, and the ``torch.cuda.empty_cache()`` after calling generate() in ``engine.py``, means a cold model is 2560MiB, and typically < 3000MiB on inference, and rarely bursting up to 3200MiB compared to the original ~3500MiB bursting up to nearly 4GB which would not leave a lot of headroom on 4GB cards... or let you run much of anything else on a 6GB card.
 
 **Also:**
 [AI Disclaimer: I used a local AI to help get my head around the codebase]
