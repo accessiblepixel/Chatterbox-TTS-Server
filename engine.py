@@ -6,6 +6,8 @@ import logging
 import os
 import random
 import threading
+import asyncio, functools
+from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 import numpy as np
 import torch
@@ -86,6 +88,32 @@ TURBO_PARALINGUISTIC_TAGS = [
     "groan",
     "shush",
 ]
+# --- Request Queue Handler ---
+class SynthScheduler:
+    """Single-worker serialisation + bounded queue (parakeet BatchWorker shape)."""
+    def __init__(self, max_queued: int = 2):
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
+        self._max_queued = max_queued
+        self._active = 0          # running + waiting
+        self._closed = False
+
+    async def submit(self, fn, *args, **kwargs):
+        if self._closed:
+            raise RuntimeError("scheduler stopped")
+        if self._active >= self._max_queued + 1:   # +1 for the one running
+            raise RuntimeError("tts queue full")   # caller maps to 503
+        self._active += 1
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(
+                self._executor, functools.partial(fn, *args, **kwargs))
+        finally:
+            self._active -= 1
+
+    async def stop(self):
+        self._closed = True
+        await asyncio.to_thread(self._executor.shutdown, True, True)
+
 
 # --- BF16 optimization flag ---
 # TTS_BF16: controls whether T3 is converted to bfloat16 and whether
