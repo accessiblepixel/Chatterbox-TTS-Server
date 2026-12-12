@@ -13,6 +13,13 @@ That idea was a dead end, FP16 sucks on these cards ~1/64th the speed, so it's d
 
 However using the Nano model, setting ``PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`` in the environment, and the ``torch.cuda.empty_cache()`` after calling generate() in ``engine.py``, means a cold model is 2560MiB, and typically < 3000MiB on inference, and rarely bursting up to 3200MiB compared to the original ~3500MiB bursting up to nearly 4GB which would not leave a lot of headroom on 4GB cards... or let you run much of anything else on a 6GB card.
 
+## Added a request queue.
+One thing I noticed, if two consumers of voice tried to request a voice, one of the requests would fail because one request would block the whole server while it synthesised and if another request came in, well, either the request lost or voices bled together.
+
+It now will send a 503 if the queue is busy to retry shortly to consumers.
+
+This isn't true concurrency, but... For things like HomeAssistant and OpenWebUI, it's "concurrent" enough and a very nice trick, that doesn't cost more VRAM.
+
 **Also:**
 [AI Disclaimer: I used a local AI to help get my head around the codebase]
 
