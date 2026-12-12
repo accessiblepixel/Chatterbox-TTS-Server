@@ -1007,58 +1007,63 @@ async def custom_tts_endpoint(
         CROSSFADE_MS_STREAM = 20
 
         async def _stream_generator():
-            loop = asyncio.get_running_loop()
-            carry: Optional[np.ndarray] = None
-            header_sent = False
+            try:
+                carry: Optional[np.ndarray] = None
+                header_sent = False
 
-            for i, chunk_text in enumerate(text_chunks):
-                is_last = i == len(text_chunks) - 1
-                logger.info(f"Streaming chunk {i+1}/{len(text_chunks)}...")
+                for i, chunk_text in enumerate(text_chunks):
+                    is_last = i == len(text_chunks) - 1
+                    logger.info(f"Streaming chunk {i+1}/{len(text_chunks)}...")
 
-                audio_tensor, chunk_sr = await loop.run_in_executor(
-                    None,
-                    lambda c=chunk_text: engine.synthesize(
-                        text=c,
+                    audio_tensor, chunk_sr = await scheduler.submit(
+                        engine.synthesize,
+                        text=chunk_text,
                         audio_prompt_path=audio_prompt_str,
                         temperature=temperature_val,
                         exaggeration=exaggeration_val,
                         cfg_weight=cfg_weight_val,
                         seed=seed_val,
                         language=language_val,
-                    ),
-                )
-
-                if audio_tensor is None or chunk_sr is None:
-                    logger.error(f"Streaming TTS: engine returned None for chunk {i+1}; stopping stream.")
-                    return
-
-                if speed_factor_stream != 1.0:
-                    audio_tensor, _ = utils.apply_speed_factor(
-                        audio_tensor, chunk_sr, speed_factor_stream
                     )
 
-                audio_np = audio_tensor.cpu().numpy().squeeze().astype(np.float32)
+                    if audio_tensor is None or chunk_sr is None:
+                        logger.error(f"Streaming TTS: engine returned None for chunk {i+1}; stopping stream.")
+                        return
 
-                if not header_sent:
-                    yield _create_wav_header(chunk_sr)
-                    header_sent = True
+                    if speed_factor_stream != 1.0:
+                        audio_tensor, _ = utils.apply_speed_factor(
+                            audio_tensor, chunk_sr, speed_factor_stream
+                        )
 
-                fade_samples = int(CROSSFADE_MS_STREAM / 1000 * chunk_sr)
+                    audio_np = audio_tensor.cpu().numpy().squeeze().astype(np.float32)
+
+                    if not header_sent:
+                        yield _create_wav_header(chunk_sr)
+                        header_sent = True
+
+                    fade_samples = int(CROSSFADE_MS_STREAM / 1000 * chunk_sr)
+
+                    if carry is not None:
+                        audio_np = _crossfade_with_overlap(carry, audio_np, fade_samples)
+                        carry = None
+
+                    if not is_last and len(audio_np) > fade_samples:
+                        carry = audio_np[-fade_samples:].copy()
+                        yield _float32_to_pcm16(audio_np[:-fade_samples])
+                    else:
+                        yield _float32_to_pcm16(audio_np)
 
                 if carry is not None:
-                    # Crossfade the held-back tail of the previous chunk with the head of this one
-                    audio_np = _crossfade_with_overlap(carry, audio_np, fade_samples)
-                    carry = None
+                    yield _float32_to_pcm16(carry)
+            finally:
+                scheduler.release()
 
-                if not is_last and len(audio_np) > fade_samples:
-                    carry = audio_np[-fade_samples:].copy()
-                    yield _float32_to_pcm16(audio_np[:-fade_samples])
-                else:
-                    yield _float32_to_pcm16(audio_np)
-
-            if carry is not None:
-                yield _float32_to_pcm16(carry)
-
+        try:
+            scheduler.reserve()
+        except RuntimeError:
+            raise HTTPException(
+                status_code=503, detail="TTS busy, try again shortly"
+            )
         timestamp_str = time.strftime("%Y%m%d_%H%M%S")
         stream_filename = utils.sanitize_filename(f"tts_stream_{timestamp_str}.wav")
         return StreamingResponse(
@@ -1070,6 +1075,16 @@ async def custom_tts_endpoint(
 
     for i, chunk in enumerate(text_chunks):
         logger.info(f"Synthesizing chunk {i+1}/{len(text_chunks)}...")
+        try:
+            scheduler.reserve()
+        except RuntimeError:
+            raise HTTPException(
+                status_code=503, detail="TTS busy, try again shortly"
+            )
+
+        try:
+            chunk_audio_tensor, chunk_sr_from_engine = await scheduler.submit(
+                engine.synthesize,
         try:
             chunk_audio_tensor, chunk_sr_from_engine = engine.synthesize(
                 text=chunk,
@@ -1138,13 +1153,22 @@ async def custom_tts_endpoint(
             processed_audio_np = current_processed_audio_tensor.cpu().numpy().squeeze()
             all_audio_segments_np.append(processed_audio_np)
 
+        except RuntimeError as exc:
+            if "queue full" in str(exc):
+                raise HTTPException(
+                    status_code=503, detail="TTS busy, try again shortly"
+                )
+            raise
+
         except HTTPException as http_exc:
             raise http_exc
         except Exception as e_chunk:
             error_detail = f"Error processing audio chunk {i+1}: {str(e_chunk)}"
             logger.error(error_detail, exc_info=True)
             raise HTTPException(status_code=500, detail=error_detail)
-
+        finally:
+            scheduler.release()
+            
     if not all_audio_segments_np:
         logger.error("No audio segments were successfully generated.")
         raise HTTPException(
