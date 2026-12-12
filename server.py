@@ -1085,8 +1085,6 @@ async def custom_tts_endpoint(
         try:
             chunk_audio_tensor, chunk_sr_from_engine = await scheduler.submit(
                 engine.synthesize,
-        try:
-            chunk_audio_tensor, chunk_sr_from_engine = engine.synthesize(
                 text=chunk,
                 audio_prompt_path=(
                     str(audio_prompt_path_for_engine)
