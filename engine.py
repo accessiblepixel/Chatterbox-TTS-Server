@@ -58,12 +58,20 @@ else:
     logger.info("ChatterboxMultilingualTTS not available in installed chatterbox package.")
 
 # Model selector whitelist - maps config values to model types
+#
+# Model Variants:
+# - Original (chatterbox): Full ChatterboxTTS model
+# - Turbo (chatterbox-turbo): Faster inference, supports paralinguistic tags like [laugh], [chuckle]
+# - Nano (chatterbox-nano): Smaller/faster variant of Turbo using GPT2_small backbone.
+#   Same class as Turbo but loads different weights. Also supports paralinguistic tags.
+#   Use nano=True parameter to load nano weights instead of turbo weights.
+# - Multilingual (chatterbox-multilingual): Supports multiple languages
 MODEL_SELECTOR_MAP = {
     # Original model selectors
     "chatterbox": "original",
     "original": "original",
     "resembleai/chatterbox": "original",
-    # Nano model selectors
+    # Nano model selectors (Nano is a smaller variant of Turbo)
     "chatterbox-nano": "turbo",
     "nano": "turbo",
     "resembleai/chatterbox-nano": "turbo",
@@ -75,6 +83,9 @@ MODEL_SELECTOR_MAP = {
     "chatterbox-multilingual": "multilingual",
     "multilingual": "multilingual",
 }
+
+# Set of selectors that indicate Nano model variant
+NANO_SELECTORS = {"chatterbox-nano", "nano", "resembleai/chatterbox-nano"}
 
 # Paralinguistic tags supported by Turbo model
 TURBO_PARALINGUISTIC_TAGS = [
@@ -436,6 +447,18 @@ def get_model_info() -> dict:
 def load_model() -> bool:
     """
     Loads the TTS model.
+    
+    Supports multiple model variants:
+    - Original: Full ChatterboxTTS model
+    - Turbo: Faster inference with paralinguistic tag support
+    - Nano: Smaller/faster variant of Turbo (uses GPT2_small backbone instead of GPT2_medium).
+      Nano and Turbo share the same ChatterboxTurboTTS class but load different weights.
+    - Multilingual: Multi-language support
+    
+    The model selector from config (model.repo_id) determines which variant to load.
+    For Turbo/Nano variants, the nano parameter is passed to from_pretrained() to
+    select between turbo weights and nano weights.
+    
     This version directly attempts to load from the Hugging Face repository (or its cache)
     using `from_pretrained`, bypassing the local `paths.model_cache` directory.
     Updates global variables `chatterbox_model`, `MODEL_LOADED`, and `model_device`.
@@ -532,12 +555,13 @@ def load_model() -> bool:
                 )
 
             # Load the model using from_pretrained - handles HuggingFace downloads automatically
-            #New: Support for nano
-            is_nano = any(s in model_selector for s in ["nano"])
+            # Nano is a smaller variant of Turbo - same class, different weights (GPT2_small vs GPT2_medium)
+            is_nano = model_selector in NANO_SELECTORS
             loaded_model_flavor = "nano" if is_nano else "standard"
 
-            # We only pass 'nano' to models that actually have it in their from_pretrained signature
-            if model_type == "turbo" or is_nano:
+            # Both Turbo and Nano use ChatterboxTurboTTS class.
+            # The nano=True parameter tells from_pretrained to download/load nano weights instead of turbo weights.
+            if model_type == "turbo":
                 chatterbox_model = model_class.from_pretrained(device=model_device, nano=is_nano)
             else:
                 # For Multilingual, VC, etc., just call it normally. No 'nano' argument!

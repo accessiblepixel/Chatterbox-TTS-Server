@@ -319,11 +319,12 @@ document.addEventListener('DOMContentLoaded', async function () {
         if (modelIndicator && modelBadge) {
             modelIndicator.classList.remove('hidden');
 
-            // Use simplified modifier classes
-            if (modelInfo.flavor  === 'nano') {
+            // Use simplified modifier classes.
+            // Nano models share type 'turbo' and are distinguished by flavor === 'nano'.
+            if (modelInfo.flavor === 'nano') {
                 modelBadge.className = 'model-badge nano';
-                modelBadgeText.textContent = 'Nano';
-	    } else if (modelInfo.type === 'turbo') {
+                modelBadgeText.textContent = '🔬 Nano';
+            } else if (modelInfo.type === 'turbo') {
                 modelBadge.className = 'model-badge turbo';
                 modelBadgeText.textContent = '⚡ Turbo';
             } else if (modelInfo.type === 'multilingual') {
@@ -366,17 +367,19 @@ document.addEventListener('DOMContentLoaded', async function () {
         const exaggerationGroup = document.getElementById('exaggeration-group');
         const cfgWeightGroup = document.getElementById('cfg-weight-group');
 
-        // Show/hide paralinguistic tags section (Turbo only)
+        // Show/hide paralinguistic tags section (Turbo and Nano models).
+        // Nano models have type 'turbo' with flavor 'nano' (set by the backend),
+        // so 'nano' never appears as a type. Rely on supports_paralinguistic_tags.
         if (paralinguisticTagsSection) {
-            if (modelInfo.type === 'turbo' || modelInfo.type === 'nano' && modelInfo.supports_paralinguistic_tags) {
+            if (modelInfo.supports_paralinguistic_tags) {
                 paralinguisticTagsSection.classList.remove('hidden');
             } else {
                 paralinguisticTagsSection.classList.add('hidden');
             }
         }
 
-        // Hide exaggeration and CFG for turbo model
-        if (modelInfo.type === 'turbo' || modelInfo.type === 'nano') {
+        // Hide exaggeration and CFG for turbo/nano models (nano's type is 'turbo')
+        if (modelInfo.type === 'turbo') {
             exaggerationGroup?.classList.add('hidden');
             cfgWeightGroup?.classList.add('hidden');
         } else {
@@ -469,7 +472,7 @@ document.addEventListener('DOMContentLoaded', async function () {
         const newSelector = modelSelect.value;
         let currentSelector = 'chatterbox';
         if (currentModelInfo?.flavor === 'nano') {
-        currentSelector = 'chatterbox-nano';
+            currentSelector = 'chatterbox-nano';
         } else if (currentModelInfo?.type === 'turbo') {
             currentSelector = 'chatterbox-turbo';
         } else if (currentModelInfo?.type === 'multilingual') {
