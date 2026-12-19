@@ -89,30 +89,86 @@ TURBO_PARALINGUISTIC_TAGS = [
     "shush",
 ]
 # --- Request Queue Handler ---
+class SchedulerBusyError(RuntimeError):
+    """Raised when the TTS queue is full. server.py maps this to HTTP 503."""
+
+
 class SynthScheduler:
-    """Single-worker serialisation + bounded queue (parakeet BatchWorker shape)."""
-    def __init__(self, max_queued: int = 2):
+    """Single-worker serialisation + bounded queue.
+
+    All GPU synthesis funnels through this object. There is exactly one worker
+    thread, so requests execute serially even though they are accepted
+    concurrently — this is what lets the server survive a burst of 2-3
+    requests without OOMing a small card or racing on the model's state
+    (set_seed() mutates global RNG, and chatterbox_model.conds is shared).
+
+    Concurrency accounting is entirely internal: submit() increments _active
+    and decrements it in its own finally block. Callers must NOT track it
+    themselves — there is no reserve()/release() and there should not be.
+
+    The bound protects latency, not VRAM. A queued request holds only a few
+    strings, so it is essentially free in memory; the limit exists so a caller
+    gets a fast 503 rather than silently joining a queue that would take
+    minutes to drain. Size it against your patience, not your card.
+
+    The check-then-increment in submit() has no await between the two steps,
+    so it cannot race with another coroutine on the same event loop.
+    """
+
+    def __init__(self, max_queued: int = 8):
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
         self._max_queued = max_queued
-        self._active = 0          # running + waiting
+        self._active = 0  # running + waiting
         self._closed = False
 
+    @property
+    def depth(self) -> int:
+        """Number of requests currently running or waiting."""
+        return self._active
+
     async def submit(self, fn, *args, **kwargs):
+        """Run fn off the event loop, serialised behind any other submission.
+
+        Raises SchedulerBusyError if the queue is already at capacity, so the
+        caller can return 503 instead of queueing work it may not finish.
+        """
         if self._closed:
-            raise RuntimeError("scheduler stopped")
-        if self._active >= self._max_queued + 1:   # +1 for the one running
-            raise RuntimeError("tts queue full")   # caller maps to 503
+            raise SchedulerBusyError("scheduler stopped")
+        if self._active >= self._max_queued + 1:  # +1 for the one running
+            logger.warning(
+                f"TTS queue full ({self._active}/{self._max_queued + 1}); "
+                "rejecting request with 503."
+            )
+            raise SchedulerBusyError("tts queue full")
         self._active += 1
         loop = asyncio.get_running_loop()
         try:
             return await loop.run_in_executor(
-                self._executor, functools.partial(fn, *args, **kwargs))
+                self._executor, functools.partial(fn, *args, **kwargs)
+            )
         finally:
             self._active -= 1
 
     async def stop(self):
         self._closed = True
         await asyncio.to_thread(self._executor.shutdown, True, True)
+
+
+def _resolve_scheduler_max_queued() -> int:
+    """Read TTS_QUEUE_SIZE from the environment, tolerating garbage."""
+    raw = os.environ.get("TTS_QUEUE_SIZE", "8").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        logger.warning(
+            f"TTS_QUEUE_SIZE={raw!r} is not an integer; using the default of 8."
+        )
+        return 8
+
+
+# Single shared instance. server.py imports this rather than constructing its
+# own, so every endpoint funnels synthesis through one worker thread.
+scheduler = SynthScheduler(max_queued=_resolve_scheduler_max_queued())
 
 
 # --- BF16 optimization flag ---

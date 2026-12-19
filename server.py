@@ -63,6 +63,7 @@ from config import (
 )
 
 import engine  # TTS Engine interface
+from engine import SchedulerBusyError, scheduler  # Request queue + busy error
 from models import (  # Pydantic models
     CustomTTSRequest,
     ErrorResponse,
@@ -178,6 +179,11 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         logger.info("TTS Server: Application shutdown sequence initiated...")
+        try:
+            await scheduler.stop()
+            logger.info("TTS scheduler stopped.")
+        except Exception as e_sched:
+            logger.warning(f"Error stopping TTS scheduler: {e_sched}")
         logger.info("TTS Server: Application shutdown complete.")
 
 
@@ -1007,14 +1013,17 @@ async def custom_tts_endpoint(
         CROSSFADE_MS_STREAM = 20
 
         async def _stream_generator():
-            try:
-                carry: Optional[np.ndarray] = None
-                header_sent = False
+            # Chunks are submitted to the scheduler one at a time so other
+            # requests can interleave between them instead of this stream
+            # monopolising the single worker for its whole duration.
+            carry: Optional[np.ndarray] = None
+            header_sent = False
 
-                for i, chunk_text in enumerate(text_chunks):
-                    is_last = i == len(text_chunks) - 1
-                    logger.info(f"Streaming chunk {i+1}/{len(text_chunks)}...")
+            for i, chunk_text in enumerate(text_chunks):
+                is_last = i == len(text_chunks) - 1
+                logger.info(f"Streaming chunk {i+1}/{len(text_chunks)}...")
 
+                try:
                     audio_tensor, chunk_sr = await scheduler.submit(
                         engine.synthesize,
                         text=chunk_text,
@@ -1025,45 +1034,51 @@ async def custom_tts_endpoint(
                         seed=seed_val,
                         language=language_val,
                     )
+                except SchedulerBusyError:
+                    # Headers are already on the wire; a clean 503 is no longer
+                    # possible, so stop and log. The client sees a short stream.
+                    logger.warning(
+                        f"Streaming aborted at chunk {i+1}/{len(text_chunks)}: "
+                        "TTS queue full."
+                    )
+                    return
+                except Exception as e_stream:
+                    logger.error(
+                        f"Streaming synthesis failed at chunk {i+1}: {e_stream}",
+                        exc_info=True,
+                    )
+                    return
 
-                    if audio_tensor is None or chunk_sr is None:
-                        logger.error(f"Streaming TTS: engine returned None for chunk {i+1}; stopping stream.")
-                        return
+                if audio_tensor is None or chunk_sr is None:
+                    logger.error(f"Streaming TTS: engine returned None for chunk {i+1}; stopping stream.")
+                    return
 
-                    if speed_factor_stream != 1.0:
-                        audio_tensor, _ = utils.apply_speed_factor(
-                            audio_tensor, chunk_sr, speed_factor_stream
-                        )
+                if speed_factor_stream != 1.0:
+                    audio_tensor, _ = utils.apply_speed_factor(
+                        audio_tensor, chunk_sr, speed_factor_stream
+                    )
 
-                    audio_np = audio_tensor.cpu().numpy().squeeze().astype(np.float32)
+                audio_np = audio_tensor.cpu().numpy().squeeze().astype(np.float32)
 
-                    if not header_sent:
-                        yield _create_wav_header(chunk_sr)
-                        header_sent = True
+                if not header_sent:
+                    yield _create_wav_header(chunk_sr)
+                    header_sent = True
 
-                    fade_samples = int(CROSSFADE_MS_STREAM / 1000 * chunk_sr)
-
-                    if carry is not None:
-                        audio_np = _crossfade_with_overlap(carry, audio_np, fade_samples)
-                        carry = None
-
-                    if not is_last and len(audio_np) > fade_samples:
-                        carry = audio_np[-fade_samples:].copy()
-                        yield _float32_to_pcm16(audio_np[:-fade_samples])
-                    else:
-                        yield _float32_to_pcm16(audio_np)
+                fade_samples = int(CROSSFADE_MS_STREAM / 1000 * chunk_sr)
 
                 if carry is not None:
-                    yield _float32_to_pcm16(carry)
-            finally:
-                scheduler.release()
+                    audio_np = _crossfade_with_overlap(carry, audio_np, fade_samples)
+                    carry = None
 
-        try:
-            scheduler.reserve()
-        except RuntimeError:
-            raise HTTPException(
-                status_code=503, detail="TTS busy, try again shortly"
-            )
+                if not is_last and len(audio_np) > fade_samples:
+                    carry = audio_np[-fade_samples:].copy()
+                    yield _float32_to_pcm16(audio_np[:-fade_samples])
+                else:
+                    yield _float32_to_pcm16(audio_np)
+
+            if carry is not None:
+                yield _float32_to_pcm16(carry)
+
         timestamp_str = time.strftime("%Y%m%d_%H%M%S")
         stream_filename = utils.sanitize_filename(f"tts_stream_{timestamp_str}.wav")
         return StreamingResponse(
@@ -1075,13 +1090,6 @@ async def custom_tts_endpoint(
 
     for i, chunk in enumerate(text_chunks):
         logger.info(f"Synthesizing chunk {i+1}/{len(text_chunks)}...")
-        try:
-            scheduler.reserve()
-        except RuntimeError:
-            raise HTTPException(
-                status_code=503, detail="TTS busy, try again shortly"
-            )
-
         try:
             chunk_audio_tensor, chunk_sr_from_engine = await scheduler.submit(
                 engine.synthesize,
@@ -1151,21 +1159,16 @@ async def custom_tts_endpoint(
             processed_audio_np = current_processed_audio_tensor.cpu().numpy().squeeze()
             all_audio_segments_np.append(processed_audio_np)
 
-        except RuntimeError as exc:
-            if "queue full" in str(exc):
-                raise HTTPException(
-                    status_code=503, detail="TTS busy, try again shortly"
-                )
-            raise
-
+        except SchedulerBusyError:
+            raise HTTPException(
+                status_code=503, detail="TTS busy, try again shortly"
+            )
         except HTTPException as http_exc:
             raise http_exc
         except Exception as e_chunk:
             error_detail = f"Error processing audio chunk {i+1}: {str(e_chunk)}"
             logger.error(error_detail, exc_info=True)
             raise HTTPException(status_code=500, detail=error_detail)
-        finally:
-            scheduler.release()
             
     if not all_audio_segments_np:
         logger.error("No audio segments were successfully generated.")
@@ -1463,15 +1466,25 @@ async def openai_speech_endpoint(request: OpenAISpeechRequest):
         for i, chunk_text in enumerate(text_chunks):
             chunk_seed = seed_to_use + i if seed_to_use is not None and seed_to_use >= 0 else seed_to_use
 
-            audio_tensor, sr = engine.synthesize(
-                text=chunk_text,
-                audio_prompt_path=str(audio_prompt_path),
-                temperature=get_gen_default_temperature(),
-                exaggeration=get_gen_default_exaggeration(),
-                cfg_weight=get_gen_default_cfg_weight(),
-                seed=chunk_seed,
-                language=request.language or get_gen_default_language(),
-            )
+            # Must go through the scheduler. Calling engine.synthesize()
+            # directly here would block the event loop for the whole synthesis,
+            # freezing every other in-flight request (including the WebUI) for
+            # the duration.
+            try:
+                audio_tensor, sr = await scheduler.submit(
+                    engine.synthesize,
+                    text=chunk_text,
+                    audio_prompt_path=str(audio_prompt_path),
+                    temperature=get_gen_default_temperature(),
+                    exaggeration=get_gen_default_exaggeration(),
+                    cfg_weight=get_gen_default_cfg_weight(),
+                    seed=chunk_seed,
+                    language=request.language or get_gen_default_language(),
+                )
+            except SchedulerBusyError:
+                raise HTTPException(
+                    status_code=503, detail="TTS busy, try again shortly"
+                )
 
             if audio_tensor is None or sr is None:
                 raise HTTPException(
@@ -1561,6 +1574,11 @@ async def openai_speech_endpoint(request: OpenAISpeechRequest):
 
         return StreamingResponse(io.BytesIO(encoded_audio), media_type=media_type)
 
+    # Let intentional status responses (404 voice not found, 503 queue full,
+    # 500 synthesis failures) pass through untouched. Without this, the
+    # catch-all below rewraps them as 500 and the client loses the real reason.
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error in openai_speech_endpoint: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
