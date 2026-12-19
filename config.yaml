@@ -30,6 +30,11 @@ audio_output:
   sample_rate: 24000
   max_reference_duration_sec: 30
   save_to_disk: false
+audio_processing:
+  enable_normalization: true
+  normalization_method: rms
+  target_rms_db: -20.0
+  target_peak_db: -1.0
 ui_state:
   last_text: '[gasp] Okay, we have fifteen minutes left! Fifteen minutes! [groan]
     How have we been in here for forty-five minutes and only solved two puzzles?!

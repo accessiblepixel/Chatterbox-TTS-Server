@@ -86,6 +86,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "max_reference_duration_sec": 30,  # Maximum duration for reference audio files.
         "save_to_disk": False,  # If true, save generated audio files to disk in outputs folder.
     },
+    "audio_processing": {  # Post-generation audio loudness processing.
+        "enable_normalization": True,  # Normalize output loudness so quiet engine output is boosted to a consistent level.
+        "normalization_method": "rms",  # 'rms' (perceptually consistent) or 'peak' (peak-sample based).
+        "target_rms_db": -20.0,  # Target RMS level in dBFS when method='rms' (typical speech: -24 to -16).
+        "target_peak_db": -1.0,  # Target peak level in dBFS when method='peak' (-1 dBFS leaves headroom).
+    },
     "ui_state": {  # Stores user interface preferences and last-used values.
         "last_text": "",  # Last text entered by the user.
         "last_voice_mode": "predefined",  # Last selected voice mode ('predefined' or 'clone').

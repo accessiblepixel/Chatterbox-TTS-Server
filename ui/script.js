@@ -1249,13 +1249,17 @@ document.addEventListener('DOMContentLoaded', async function () {
             "tts_engine.device": currentConfig.tts_engine?.device, "tts_engine.default_voice_id": currentConfig.tts_engine?.default_voice_id,
             "paths.model_cache": currentConfig.paths?.model_cache, "tts_engine.predefined_voices_path": currentConfig.tts_engine?.predefined_voices_path,
             "tts_engine.reference_audio_path": currentConfig.tts_engine?.reference_audio_path, "paths.output": currentConfig.paths?.output,
-            "audio_output.format": currentConfig.audio_output?.format, "audio_output.sample_rate": currentConfig.audio_output?.sample_rate
+            "audio_output.format": currentConfig.audio_output?.format, "audio_output.sample_rate": currentConfig.audio_output?.sample_rate,
+            "audio_processing.normalization_method": currentConfig.audio_processing?.normalization_method,
+            "audio_processing.target_rms_db": currentConfig.audio_processing?.target_rms_db,
+            "audio_processing.target_peak_db": currentConfig.audio_processing?.target_peak_db
         };
         const checkboxFields = {
-            "audio_output.save_to_disk": currentConfig.audio_output?.save_to_disk
+            "audio_output.save_to_disk": currentConfig.audio_output?.save_to_disk,
+            "audio_processing.enable_normalization": currentConfig.audio_processing?.enable_normalization
         };
         for (const name in fieldsToDisplay) {
-            const input = serverConfigForm.querySelector(`input[name="${name}"]`);
+            const input = serverConfigForm.querySelector(`input[name="${name}"], select[name="${name}"]`);
             if (input) {
                 input.value = fieldsToDisplay[name] !== undefined ? fieldsToDisplay[name] : '';
                 if (name.includes('.host') || name.includes('.port') || name.includes('.device') || name.includes('paths.')) input.readOnly = true;

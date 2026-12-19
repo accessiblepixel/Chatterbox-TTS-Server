@@ -216,6 +216,93 @@ NON_VERBAL_CUE_PATTERN = re.compile(r"(\([\w\s'-]+\))")
 
 
 # --- Audio Processing Utilities ---
+def normalize_audio(
+    audio: np.ndarray,
+    sample_rate: int,
+    method: str = "rms",
+    target_rms_db: float = -20.0,
+    target_peak_db: float = -1.0,
+    peak_ceiling: float = 0.99,
+) -> np.ndarray:
+    """
+    Normalizes audio loudness so generated speech plays back at a consistent level.
+
+    The TTS engine emits waveforms at arbitrary amplitude (typically quite quiet,
+    ~-25 dB mean). Without normalization, peak-only clipping protection never
+    engages and output stays quiet. This function boosts (or attenuates) the audio
+    to a target level, then hard-limits to prevent clipping.
+
+    Args:
+        audio: NumPy audio array (float32 expected, range [-1, 1]).
+        sample_rate: Sample rate of the audio (unused; kept for symmetry with
+            other audio utils).
+        method: 'rms' normalizes by average power (perceptually consistent,
+            recommended); 'peak' normalizes by maximum sample amplitude (can let
+            transients dominate gain).
+        target_rms_db: Target RMS level in dBFS when method='rms' (e.g., -20.0).
+            Clamped to a safe range to prevent extreme boosts.
+        target_peak_db: Target peak level in dBFS when method='peak' (e.g., -1.0).
+            Clamped to a safe range to prevent extreme boosts.
+        peak_ceiling: Hard limit applied after gain (default 0.99) so the boost
+            can never push samples past full scale.
+
+    Returns:
+        Normalized float32 NumPy array. Returns the input unchanged for empty or
+        near-silent audio.
+    """
+    audio = np.asarray(audio, dtype=np.float32)
+    if audio.size == 0:
+        return audio
+
+    # Clamp targets to sane bounds so a misconfigured value (e.g. 0 dBFS from a
+    # blank UI field) can't request an extreme boost into clipping territory.
+    target_rms_db = float(np.clip(target_rms_db, -40.0, -6.0))
+    target_peak_db = float(np.clip(target_peak_db, -12.0, -0.1))
+    peak_ceiling = float(np.clip(peak_ceiling, 0.5, 1.0))
+
+    if method == "rms":
+        rms = float(np.sqrt(np.mean(np.square(audio, dtype=np.float64))))
+        if rms < 1e-6:
+            return audio
+        current_db = 20.0 * np.log10(rms)
+        gain = 10.0 ** ((target_rms_db - current_db) / 20.0)
+    elif method == "peak":
+        peak = float(np.abs(audio).max())
+        if peak < 1e-6:
+            return audio
+        target = 10.0 ** (target_peak_db / 20.0)
+        gain = target / peak
+    else:
+        logger.warning(
+            f"normalize_audio: unknown method '{method}'; defaulting to 'rms'."
+        )
+        return normalize_audio(
+            audio,
+            sample_rate,
+            method="rms",
+            target_rms_db=target_rms_db,
+            target_peak_db=target_peak_db,
+            peak_ceiling=peak_ceiling,
+        )
+
+    # Limit boost so the loudest sample cannot exceed the ceiling; also limits
+    # attenuation requests, keeping behavior predictable.
+    peak = float(np.abs(audio).max())
+    if peak > 1e-6:
+        max_gain = peak_ceiling / peak
+        if gain > max_gain:
+            gain = max_gain
+
+    normalized = np.clip(audio * gain, -peak_ceiling, peak_ceiling).astype(
+        np.float32, copy=False
+    )
+    logger.debug(
+        f"normalize_audio({method}): applied gain of {gain:.3f} "
+        f"(target_rms={target_rms_db} dB, target_peak={target_peak_db} dB)."
+    )
+    return normalized
+
+
 def encode_audio(
     audio_array: np.ndarray,
     sample_rate: int,

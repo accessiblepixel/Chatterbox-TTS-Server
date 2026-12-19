@@ -1292,6 +1292,39 @@ async def custom_tts_endpoint(
 
         perf_monitor.record("Audio chunks stitched")
 
+        # --- Loudness normalization (boost quiet engine output to a consistent level) ---
+        if config_manager.get_bool("audio_processing.enable_normalization", True):
+            try:
+                norm_method = config_manager.get_string(
+                    "audio_processing.normalization_method", "rms"
+                )
+                norm_rms_db = config_manager.get_float(
+                    "audio_processing.target_rms_db", -20.0
+                )
+                norm_peak_db = config_manager.get_float(
+                    "audio_processing.target_peak_db", -1.0
+                )
+            except Exception as e_cfg:
+                logger.warning(
+                    f"Could not read normalization config ({e_cfg}); using defaults."
+                )
+                norm_method, norm_rms_db, norm_peak_db = "rms", -20.0, -1.0
+
+            pre_peak = float(np.abs(final_audio_np).max())
+            final_audio_np = utils.normalize_audio(
+                final_audio_np,
+                engine_output_sample_rate,
+                method=norm_method,
+                target_rms_db=norm_rms_db,
+                target_peak_db=norm_peak_db,
+            )
+            post_peak = float(np.abs(final_audio_np).max())
+            logger.info(
+                f"Loudness normalization applied ({norm_method}): "
+                f"peak {pre_peak:.3f} -> {post_peak:.3f}"
+            )
+            perf_monitor.record("Loudness normalization applied")
+
         # --- Global Audio Post-Processing (applied to complete stitched audio) ---
         if config_manager.get_bool("audio_processing.enable_silence_trimming", False):
             final_audio_np = utils.trim_lead_trail_silence(
@@ -1525,6 +1558,38 @@ async def openai_speech_endpoint(request: OpenAISpeechRequest):
         peak = np.abs(final_audio_np).max()
         if peak > 0.99:
             final_audio_np = final_audio_np * (0.95 / peak)
+
+        # --- Loudness normalization (same shared config as the /tts endpoint) ---
+        if config_manager.get_bool("audio_processing.enable_normalization", True):
+            try:
+                norm_method = config_manager.get_string(
+                    "audio_processing.normalization_method", "rms"
+                )
+                norm_rms_db = config_manager.get_float(
+                    "audio_processing.target_rms_db", -20.0
+                )
+                norm_peak_db = config_manager.get_float(
+                    "audio_processing.target_peak_db", -1.0
+                )
+            except Exception as e_cfg:
+                logger.warning(
+                    f"Could not read normalization config ({e_cfg}); using defaults."
+                )
+                norm_method, norm_rms_db, norm_peak_db = "rms", -20.0, -1.0
+
+            pre_peak = float(np.abs(final_audio_np).max())
+            final_audio_np = utils.normalize_audio(
+                final_audio_np,
+                engine_sr,
+                method=norm_method,
+                target_rms_db=norm_rms_db,
+                target_peak_db=norm_peak_db,
+            )
+            post_peak = float(np.abs(final_audio_np).max())
+            logger.info(
+                f"OpenAI speech: loudness normalization applied ({norm_method}): "
+                f"peak {pre_peak:.3f} -> {post_peak:.3f}"
+            )
 
         encoded_audio = utils.encode_audio(
             audio_array=final_audio_np,

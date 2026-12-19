@@ -419,6 +419,37 @@
                                                     <span>Save generated audio to disk</span>
                                                 </label>
                                             </div>
+                                            <div class="form-group">
+                                                <label for="config-audio_processing-enable_normalization"
+                                                    class="checkbox-label">
+                                                    <input type="checkbox" id="config-audio_processing-enable_normalization"
+                                                        name="audio_processing.enable_normalization" class="form-checkbox">
+                                                    <span>Enable loudness normalization (boosts quiet TTS output)</span>
+                                                </label>
+                                            </div>
+                                            <div class="form-group">
+                                                <label for="config-audio_processing-normalization_method"
+                                                    class="form-label small">Normalization Method</label>
+                                                <select id="config-audio_processing-normalization_method"
+                                                    name="audio_processing.normalization_method" class="form-input small">
+                                                    <option value="rms">RMS (perceptually consistent)</option>
+                                                    <option value="peak">Peak (max amplitude based)</option>
+                                                </select>
+                                            </div>
+                                            <div class="form-group">
+                                                <label for="config-audio_processing-target_rms_db"
+                                                    class="form-label small">Target RMS Level (dBFS, rms method)</label>
+                                                <input type="number" step="1" min="-40" max="-6"
+                                                    id="config-audio_processing-target_rms_db"
+                                                    name="audio_processing.target_rms_db" class="form-input small">
+                                            </div>
+                                            <div class="form-group">
+                                                <label for="config-audio_processing-target_peak_db"
+                                                    class="form-label small">Target Peak Level (dBFS, peak method)</label>
+                                                <input type="number" step="0.5" min="-12" max="-0.1"
+                                                    id="config-audio_processing-target_peak_db"
+                                                    name="audio_processing.target_peak_db" class="form-input small">
+                                            </div>
                                             <div class="form-grid__full mt-4 flex-row flex-wrap items-center gap-4">
                                                 <button id="save-config-btn" type="button" class="btn ghost">Save Server
                                                     Configuration</button>
