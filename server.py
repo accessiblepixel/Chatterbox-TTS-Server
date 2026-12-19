@@ -224,11 +224,17 @@ else:
     )
 
 
+# Cache-Control: no-cache so browsers always revalidate UI assets. Without this,
+# the browser heuristically caches index.html/script.js/styles.css and keeps
+# serving stale UI after a server/image update (new settings fields never appear).
+_UI_NO_CACHE_HEADERS = {"Cache-Control": "no-cache"}
+
+
 @app.get("/styles.css", include_in_schema=False)
 async def get_main_styles():
     styles_file = ui_static_path / "styles.css"
     if styles_file.is_file():
-        return FileResponse(styles_file)
+        return FileResponse(styles_file, headers=_UI_NO_CACHE_HEADERS)
     raise HTTPException(status_code=404, detail="styles.css not found")
 
 
@@ -236,7 +242,7 @@ async def get_main_styles():
 async def get_main_script():
     script_file = ui_static_path / "script.js"
     if script_file.is_file():
-        return FileResponse(script_file)
+        return FileResponse(script_file, headers=_UI_NO_CACHE_HEADERS)
     raise HTTPException(status_code=404, detail="script.js not found")
 
 
@@ -423,7 +429,11 @@ async def get_web_ui(request: Request):
     """Serves the main web interface (index.html)."""
     logger.info("Request received for main UI page ('/').")
     try:
-        return templates.TemplateResponse("index.html", {"request": request})
+        return templates.TemplateResponse(
+            "index.html",
+            {"request": request},
+            headers=_UI_NO_CACHE_HEADERS,
+        )
     except Exception as e_render:
         logger.error(f"Error rendering main UI page: {e_render}", exc_info=True)
         return HTMLResponse(
